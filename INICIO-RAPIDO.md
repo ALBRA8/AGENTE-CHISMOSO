@@ -93,7 +93,7 @@ cd chismoso && npm install --no-audit --no-fund && cd ..
 
 ## Como detener el servidor
 
-- **En Windows:** doble click sobre `DETENER-CHISMOSO.bat` (o `DETENER-CHISMOSO.vbs`).
+- **En Windows:** doble click sobre `DETENER-CHISMOSO.bat`.
 - **Si usaste start.bat:** presiona `Ctrl+C` en la ventana de terminal o cierrala.
 
 ---
