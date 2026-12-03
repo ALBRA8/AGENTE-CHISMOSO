@@ -297,19 +297,25 @@ async function callLLM(messages: Array<{ role: 'system' | 'user' | 'assistant'; 
       const result = await callOpenAICompat(endpoint, apiKey, model, messages, temperature, maxTokens);
       if (result.ok && result.content) return result.content;
 
-      // On Groq rate limit (429), automatically fall back to a secondary Groq model
-      // (separate TPM bucket) so post-investigation chat replies don't stall.
-      if (provider === 'groq' && result.error?.startsWith('HTTP 429') && model !== 'openai/gpt-oss-20b') {
-        const fallbackResult = await callOpenAICompat(
-          endpoint,
-          apiKey,
-          'openai/gpt-oss-20b',
-          messages,
-          temperature,
-          maxTokens,
+      // On Groq rate limit (429), automatically rotate through secondary Groq models
+      // (each has its own 8,000 TPM bucket) so post-investigation chat replies don't stall.
+      if (provider === 'groq' && result.error?.startsWith('HTTP 429')) {
+        const groqFallbacks = ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b'].filter(
+          (m) => m !== model,
         );
-        if (fallbackResult.ok && fallbackResult.content) return fallbackResult.content;
-        errors.push(`groq-fallback: ${fallbackResult.error}`);
+        for (const fallbackModel of groqFallbacks) {
+          const fallbackResult = await callOpenAICompat(
+            endpoint,
+            apiKey,
+            fallbackModel,
+            messages,
+            temperature,
+            maxTokens,
+          );
+          if (fallbackResult.ok && fallbackResult.content) return fallbackResult.content;
+          errors.push(`groq-fallback(${fallbackModel}): ${fallbackResult.error}`);
+          if (!fallbackResult.error?.startsWith('HTTP 429')) break;
+        }
       }
 
       errors.push(`${provider}: ${result.error}`);

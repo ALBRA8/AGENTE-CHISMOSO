@@ -95,38 +95,75 @@ export class LLMClient {
     return this.zaiPromise;
   }
 
-  private async callProviderDirect(messages: ChatMessage[], config: { apiKey: string; baseUrl: string; model: string }): Promise<LLMResponse> {
+  private async callProviderOnce(
+    messages: ChatMessage[],
+    config: { apiKey: string; baseUrl: string; model: string },
+  ): Promise<{ ok: true; res: LLMResponse } | { ok: false; status: number; errText: string }> {
     const t0 = Date.now();
     const endpoint = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+    const payload: Record<string, unknown> = {
+      model: config.model,
+      messages,
+      temperature: 0.5,
+      max_tokens: 2048,
+    };
+    if (config.model.includes('gpt-oss')) {
+      payload.reasoning_effort = 'low';
+    }
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${config.apiKey}`,
       },
-      body: JSON.stringify({
-        model: config.model,
-        messages,
-        temperature: 0.5,
-        max_tokens: 2048,
-      }),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(60000),
     });
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      throw new Error(`HTTP ${res.status}: ${errText.slice(0, 150)}`);
+      return { ok: false, status: res.status, errText: errText.slice(0, 150) };
     }
 
     const data: any = await res.json();
-    const content = data?.choices?.[0]?.message?.content ?? '';
+    const msg = data?.choices?.[0]?.message;
+    let content = (msg?.content ?? '').toString().trim();
+    if (!content) {
+      const reasoning = (msg?.reasoning ?? '').toString();
+      const jsonMatches = reasoning.match(/\{[\s\S]*\}/g);
+      content = jsonMatches && jsonMatches.length > 0 ? jsonMatches[jsonMatches.length - 1] : reasoning.trim();
+    }
     const tokens = data?.usage?.total_tokens;
     return {
-      content,
-      raw: data,
-      durationMs: Date.now() - t0,
-      tokens,
+      ok: true,
+      res: {
+        content,
+        raw: data,
+        durationMs: Date.now() - t0,
+        tokens,
+      },
     };
+  }
+
+  private async callProviderDirect(messages: ChatMessage[], config: { apiKey: string; baseUrl: string; model: string }): Promise<LLMResponse> {
+    const first = await this.callProviderOnce(messages, config);
+    if (first.ok) return first.res;
+
+    // On Groq 429 rate-limit, automatically rotate through secondary models
+    // (each has its own 8,000 TPM free-tier bucket).
+    if (first.status === 429 && config.baseUrl.includes('groq.com')) {
+      const groqFallbacks = ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b'].filter(
+        (m) => m !== config.model,
+      );
+      for (const fallbackModel of groqFallbacks) {
+        logger.warn('Groq 429 rate limit, rotating model', { from: config.model, to: fallbackModel });
+        const attempt = await this.callProviderOnce(messages, { ...config, model: fallbackModel });
+        if (attempt.ok) return attempt.res;
+        if (attempt.status !== 429) break;
+      }
+    }
+
+    throw new Error(`HTTP ${first.status}: ${first.errText}`);
   }
 
   async chat(messages: ChatMessage[], opts?: { thinking?: boolean }): Promise<LLMResponse> {
