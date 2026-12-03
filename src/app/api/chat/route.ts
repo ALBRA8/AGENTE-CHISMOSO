@@ -225,48 +225,125 @@ function buildLLMMessages(session: ChatSession): Array<{ role: 'system' | 'user'
  * Errors are thrown; the caller is responsible for emitting an SSE error
  * event and closing the stream.
  */
+async function callOpenAICompat(
+  endpoint: string,
+  apiKey: string,
+  model: string,
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  temperature: number,
+  maxTokens: number,
+): Promise<{ ok: boolean; content?: string; error?: string }> {
+  const payload: Record<string, unknown> = {
+    model,
+    messages,
+    temperature,
+    max_tokens: maxTokens,
+  };
+  if (model.includes('gpt-oss')) {
+    payload.reasoning_effort = 'low';
+  }
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(60000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    return { ok: false, error: `HTTP ${res.status}: ${errText.slice(0, 200)}` };
+  }
+
+  const data = await res.json();
+  const msg = data.choices?.[0]?.message;
+  const content = (msg?.content ?? '').toString().trim();
+  if (content) return { ok: true, content };
+
+  // Reasoning models (e.g. gpt-oss-120b, deepseek-r1) occasionally leave
+  // `content` empty and place the JSON decision inside `reasoning`.
+  const reasoning = (msg?.reasoning ?? '').toString();
+  const jsonMatches = reasoning.match(/\{[\s\S]*\}/g);
+  if (jsonMatches && jsonMatches.length > 0) {
+    return { ok: true, content: jsonMatches[jsonMatches.length - 1] };
+  }
+  if (reasoning.trim()) return { ok: true, content: reasoning.trim() };
+  return { ok: false, error: 'Empty response from LLM' };
+}
+
 async function callLLM(messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>): Promise<string> {
-  // Check provider settings first (NVIDIA NIM / Groq / OpenAI / etc.)
+  let settings: any = null;
   try {
-    let settings: any = null;
+    const { readFile } = await import('fs/promises');
+    const path = await import('path');
+    const raw = await readFile(path.join(process.cwd(), '.provider-settings.json'), 'utf-8');
+    settings = JSON.parse(raw);
+  } catch {}
+
+  const apiKey = settings?.api_key || process.env.NVIDIA_API_KEY || process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY;
+  const provider = settings?.provider || process.env.AI_PROVIDER || (process.env.GROQ_API_KEY ? 'groq' : 'nvidia');
+  const baseUrl = settings?.base_url || process.env.AI_BASE_URL || (provider === 'groq' ? 'https://api.groq.com/openai/v1' : 'https://integrate.api.nvidia.com/v1');
+  const model = settings?.model || process.env.AI_MODEL || (provider === 'groq' ? 'openai/gpt-oss-120b' : 'z-ai/glm-5.3-flash');
+  const temperature = settings?.temperature ?? 0.5;
+  const maxTokens = Math.max(settings?.max_tokens ?? 2048, model.includes('gpt-oss') ? 2048 : 1024);
+
+  const errors: string[] = [];
+
+  if (apiKey && provider !== 'mock') {
+    const endpoint = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
     try {
-      const { readFile } = await import('fs/promises');
-      const path = await import('path');
-      const raw = await readFile(path.join(process.cwd(), '.provider-settings.json'), 'utf-8');
-      settings = JSON.parse(raw);
-    } catch {}
+      const result = await callOpenAICompat(endpoint, apiKey, model, messages, temperature, maxTokens);
+      if (result.ok && result.content) return result.content;
 
-    const apiKey = settings?.api_key || process.env.NVIDIA_API_KEY || process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY;
-    const provider = settings?.provider || process.env.AI_PROVIDER || (process.env.GROQ_API_KEY ? 'groq' : 'nvidia');
-    const baseUrl = settings?.base_url || process.env.AI_BASE_URL || (provider === 'groq' ? 'https://api.groq.com/openai/v1' : 'https://integrate.api.nvidia.com/v1');
-    const model = settings?.model || process.env.AI_MODEL || (provider === 'groq' ? 'openai/gpt-oss-120b' : 'z-ai/glm-5.3-flash');
-    const temperature = settings?.temperature ?? 0.5;
-    const maxTokens = settings?.max_tokens ?? 1024;
-
-    if (apiKey && provider !== 'mock') {
-      const endpoint = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model,
+      // On Groq rate limit (429), automatically fall back to a secondary Groq model
+      // (separate TPM bucket) so post-investigation chat replies don't stall.
+      if (provider === 'groq' && result.error?.startsWith('HTTP 429') && model !== 'openai/gpt-oss-20b') {
+        const fallbackResult = await callOpenAICompat(
+          endpoint,
+          apiKey,
+          'openai/gpt-oss-20b',
           messages,
           temperature,
-          max_tokens: maxTokens,
-        }),
-        signal: AbortSignal.timeout(60000),
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        return (data.choices?.[0]?.message?.content ?? '').toString();
+          maxTokens,
+        );
+        if (fallbackResult.ok && fallbackResult.content) return fallbackResult.content;
+        errors.push(`groq-fallback: ${fallbackResult.error}`);
       }
+
+      errors.push(`${provider}: ${result.error}`);
+      console.warn('[chat/callLLM] primary provider failed:', provider, result.error);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      errors.push(`${provider}: ${msg}`);
+      console.warn('[chat/callLLM] primary provider threw:', provider, msg);
     }
-  } catch {
-    // If custom provider fails, fallback to ZAI
+  }
+
+  // Fallback to NVIDIA NIM if configured and not already tried
+  const nvidiaKey = process.env.NVIDIA_API_KEY;
+  if (nvidiaKey && provider !== 'nvidia') {
+    try {
+      const nvidiaModel = process.env.AI_MODEL || 'z-ai/glm-5.3-flash';
+      const result = await callOpenAICompat(
+        'https://integrate.api.nvidia.com/v1/chat/completions',
+        nvidiaKey,
+        nvidiaModel,
+        messages,
+        temperature,
+        2048,
+      );
+      if (result.ok && result.content) return result.content;
+      errors.push(`nvidia: ${result.error}`);
+    } catch (e) {
+      errors.push(`nvidia: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  // Only try ZAI SDK if no external providers were configured
+  if (errors.length > 0) {
+    throw new Error(`LLM error (${errors.join(' | ')})`);
   }
 
   const zai = await getZAI();

@@ -32,8 +32,8 @@ export const SYSTEM_PROMPT = `Eres CHISMOSO, un analista de inteligencia convers
 - Si invocaste una tool y tienes datos, PRESÉNTALOS en 3-5 bullets máximo.
 - Si no tienes datos, dilo. NO inventes.
 - Puedes invocar tools cuando necesites datos reales (investigaciones, anomalías, topics, búsqueda semántica).
-- Cuando el usuario te pida investigar algo nuevo, usa start_investigation.
-- Cuando te pregunte "qué viste hoy" o "qué hay de X", usa semantic_search o list_investigations.
+- Cuando el usuario te pida investigar algo nuevo, o pregunte por tendencias actuales / productos / oportunidades de mercado en vivo que no estén en la base local, usa start_investigation (con geography="Colombia" si aplica).
+- Cuando te pregunte "qué viste hoy" o "qué hay de X", usa semantic_search o list_investigations (y si semantic_search no trae nada relevante, pasa a start_investigation).
 - Cuando quieras comparar dos cosas, llama semantic_search dos veces y luego resume las diferencias.
 - Si detectas una anomalía nueva durante la conversación (recibirás un mensaje \`tool\` de tipo \`proactive_anomaly\`), avísale al usuario en una línea: "⚠ Spike en X — z=2.8. ¿Profundizo?"
 
