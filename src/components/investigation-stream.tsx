@@ -98,8 +98,8 @@ export function InvestigationStream({
 
   const start = useCallback(() => {
     if (!objective.trim()) return;
-    if (finishedRef.current) return;
     finishedRef.current = false;
+    let instanceClosed = false;
 
     const params = new URLSearchParams({
       objective: objective.trim(),
@@ -115,6 +115,7 @@ export function InvestigationStream({
     // callback (async) instead of synchronously in the effect body keeps
     // react-hooks/set-state-in-effect happy and avoids cascading renders.
     es.addEventListener('open', () => {
+      if (instanceClosed) return;
       setEvents([]);
       setIsRunning(true);
       setIsDone(false);
@@ -123,7 +124,8 @@ export function InvestigationStream({
     });
 
     const finish = (fn?: () => void) => {
-      if (finishedRef.current) return;
+      if (instanceClosed) return;
+      instanceClosed = true;
       finishedRef.current = true;
       try {
         es.close();
