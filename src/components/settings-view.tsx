@@ -208,6 +208,10 @@ function ProviderSection() {
   const [timeoutVal, setTimeoutVal] = React.useState(60);
 
   const providerDefaults: Record<string, { base_url: string; model: string }> = {
+    deepseek: {
+      base_url: 'https://api.deepseek.com/v1',
+      model: 'deepseek-flash',
+    },
     nvidia: {
       base_url: 'https://integrate.api.nvidia.com/v1',
       model: 'z-ai/glm-5.3-flash',
@@ -380,6 +384,7 @@ function ProviderSection() {
             onChange={(e) => handleProviderChange(e.target.value)}
             className="w-full text-xs px-3 py-2 rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary outline-none"
           >
+            <option value="deepseek">DeepSeek (deepseek-flash / deepseek-v4-pro)</option>
             <option value="nvidia">NVIDIA NIM (GLM 5.3 Flash / Llama 3)</option>
             <option value="groq">Groq (Ultra Rápido — Llama 3.3 / GPT-OSS 120B)</option>
             <option value="google">Google Gemini (Gemini 1.5 Flash / 2.0)</option>

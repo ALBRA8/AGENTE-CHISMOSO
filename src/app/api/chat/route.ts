@@ -262,9 +262,9 @@ async function callOpenAICompat(
   const content = (msg?.content ?? '').toString().trim();
   if (content) return { ok: true, content };
 
-  // Reasoning models (e.g. gpt-oss-120b, deepseek-r1) occasionally leave
-  // `content` empty and place the JSON decision inside `reasoning`.
-  const reasoning = (msg?.reasoning ?? '').toString();
+  // Reasoning models (e.g. gpt-oss-120b, deepseek-flash/r1) occasionally leave
+  // `content` empty and place the JSON decision inside `reasoning` / `reasoning_content`.
+  const reasoning = (msg?.reasoning ?? msg?.reasoning_content ?? '').toString();
   const jsonMatches = reasoning.match(/\{[\s\S]*\}/g);
   if (jsonMatches && jsonMatches.length > 0) {
     return { ok: true, content: jsonMatches[jsonMatches.length - 1] };
@@ -282,12 +282,12 @@ async function callLLM(messages: Array<{ role: 'system' | 'user' | 'assistant'; 
     settings = JSON.parse(raw);
   } catch {}
 
-  const apiKey = settings?.api_key || process.env.NVIDIA_API_KEY || process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY;
-  const provider = settings?.provider || process.env.AI_PROVIDER || (process.env.GROQ_API_KEY ? 'groq' : 'nvidia');
-  const baseUrl = settings?.base_url || process.env.AI_BASE_URL || (provider === 'groq' ? 'https://api.groq.com/openai/v1' : 'https://integrate.api.nvidia.com/v1');
-  const model = settings?.model || process.env.AI_MODEL || (provider === 'groq' ? 'openai/gpt-oss-120b' : 'z-ai/glm-5.3-flash');
+  const apiKey = settings?.api_key || process.env.DEEPSEEK_API_KEY || process.env.NVIDIA_API_KEY || process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY;
+  const provider = settings?.provider || process.env.AI_PROVIDER || (process.env.DEEPSEEK_API_KEY ? 'deepseek' : process.env.GROQ_API_KEY ? 'groq' : 'nvidia');
+  const baseUrl = settings?.base_url || process.env.AI_BASE_URL || (provider === 'deepseek' ? 'https://api.deepseek.com/v1' : provider === 'groq' ? 'https://api.groq.com/openai/v1' : 'https://integrate.api.nvidia.com/v1');
+  const model = settings?.model || process.env.AI_MODEL || (provider === 'deepseek' ? 'deepseek-flash' : provider === 'groq' ? 'openai/gpt-oss-120b' : 'z-ai/glm-5.3-flash');
   const temperature = settings?.temperature ?? 0.5;
-  const maxTokens = Math.max(settings?.max_tokens ?? 2048, model.includes('gpt-oss') ? 2048 : 1024);
+  const maxTokens = Math.max(settings?.max_tokens ?? 4096, model.includes('gpt-oss') || model.includes('deepseek') ? 4096 : 2048);
 
   const errors: string[] = [];
 

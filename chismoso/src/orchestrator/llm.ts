@@ -70,13 +70,14 @@ function getCustomProviderConfig(): { apiKey: string; baseUrl: string; model: st
     }
   } catch {}
 
-  const apiKey = process.env.NVIDIA_API_KEY || process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY;
+  const apiKey = process.env.DEEPSEEK_API_KEY || process.env.NVIDIA_API_KEY || process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY;
   if (apiKey) {
-    const isGroq = Boolean(process.env.GROQ_API_KEY);
+    const isDeepseek = Boolean(process.env.DEEPSEEK_API_KEY);
+    const isGroq = !isDeepseek && Boolean(process.env.GROQ_API_KEY);
     return {
       apiKey,
-      baseUrl: process.env.AI_BASE_URL || (isGroq ? 'https://api.groq.com/openai/v1' : 'https://integrate.api.nvidia.com/v1'),
-      model: process.env.AI_MODEL || (isGroq ? 'openai/gpt-oss-120b' : 'z-ai/glm-5.3-flash'),
+      baseUrl: process.env.AI_BASE_URL || (isDeepseek ? 'https://api.deepseek.com/v1' : isGroq ? 'https://api.groq.com/openai/v1' : 'https://integrate.api.nvidia.com/v1'),
+      model: process.env.AI_MODEL || (isDeepseek ? 'deepseek-flash' : isGroq ? 'openai/gpt-oss-120b' : 'z-ai/glm-5.3-flash'),
     };
   }
   return null;
@@ -105,7 +106,7 @@ export class LLMClient {
       model: config.model,
       messages,
       temperature: 0.5,
-      max_tokens: 2048,
+      max_tokens: 4096,
     };
     if (config.model.includes('gpt-oss')) {
       payload.reasoning_effort = 'low';
@@ -129,7 +130,7 @@ export class LLMClient {
     const msg = data?.choices?.[0]?.message;
     let content = (msg?.content ?? '').toString().trim();
     if (!content) {
-      const reasoning = (msg?.reasoning ?? '').toString();
+      const reasoning = (msg?.reasoning ?? msg?.reasoning_content ?? '').toString();
       const jsonMatches = reasoning.match(/\{[\s\S]*\}/g);
       content = jsonMatches && jsonMatches.length > 0 ? jsonMatches[jsonMatches.length - 1] : reasoning.trim();
     }

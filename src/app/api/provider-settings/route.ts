@@ -268,6 +268,7 @@ export const PUT = authedRoute(async (req: NextRequest) => {
     if (apiKey) {
       if (provider === 'nvidia') process.env.NVIDIA_API_KEY = apiKey;
       else if (provider === 'groq') process.env.GROQ_API_KEY = apiKey;
+      else if (provider === 'deepseek') process.env.DEEPSEEK_API_KEY = apiKey;
       else if (provider === 'google') process.env.GOOGLE_API_KEY = apiKey;
       else if (provider === 'openai') process.env.OPENAI_API_KEY = apiKey;
     }
@@ -288,6 +289,7 @@ export const PUT = authedRoute(async (req: NextRequest) => {
       if (apiKey) {
         if (provider === 'nvidia') envMap['NVIDIA_API_KEY'] = escapeEnvValue(apiKey);
         else if (provider === 'groq') envMap['GROQ_API_KEY'] = escapeEnvValue(apiKey);
+        else if (provider === 'deepseek') envMap['DEEPSEEK_API_KEY'] = escapeEnvValue(apiKey);
         else if (provider === 'google') envMap['GOOGLE_API_KEY'] = escapeEnvValue(apiKey);
         else if (provider === 'openai') envMap['OPENAI_API_KEY'] = escapeEnvValue(apiKey);
       }
