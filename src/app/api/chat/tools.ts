@@ -125,11 +125,17 @@ const loadInvestigationTool: ChatTool = {
       title: o.title,
       score: o.score,
       confidence: o.confidence,
+      description: String(o.description ?? '').slice(0, 220),
     }));
     const topTrends = (m.trends ?? []).slice(0, 3).map((t: any) => ({
       topic: t.topic,
       state: t.state,
       score: t.score,
+    }));
+    const topSignals = (m.signals ?? []).slice(0, 8).map((s: any) => ({
+      topic: s.topic,
+      snippet: String(s.rawSnippet ?? s.snippet ?? '').slice(0, 220),
+      url: s.url,
     }));
     const summary = {
       id,
@@ -144,6 +150,7 @@ const loadInvestigationTool: ChatTool = {
       },
       topOpportunities: topOpps,
       topTrends: topTrends,
+      topSignals: topSignals,
       recommendedNextAction: m.recommendedNextAction,
     };
     return JSON.stringify(summary);
@@ -198,6 +205,10 @@ const startInvestigationTool: ChatTool = {
       const title = String(o.title ?? '').slice(0, 80);
       return `#${score} ${title}`;
     });
+    const topSignals = (inv.signals ?? []).slice(0, 5).map((s: any) => {
+      const snip = String(s.rawSnippet ?? s.snippet ?? '').slice(0, 180);
+      return `- ${snip} (${s.url ?? ''})`;
+    });
     const lines = [
       `Investigación ${invId} — ${invStatus}`,
       `${sigCount} señales · ${trendCount} trends · ${oppCount} oportunidades`,
@@ -206,6 +217,10 @@ const startInvestigationTool: ChatTool = {
     if (topOpps.length > 0) {
       lines.push('Top oportunidades:');
       lines.push(...topOpps);
+    }
+    if (topSignals.length > 0) {
+      lines.push('Evidencia clave:');
+      lines.push(...topSignals);
     }
     return lines.join('\n');
   },
