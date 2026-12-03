@@ -131,7 +131,8 @@ interface AgentDecision {
  *     final reply using the raw text.
  */
 function parseDecision(raw: string): AgentDecision {
-  const text = (raw ?? '').trim();
+  // Strip DeepSeek DSML / control tags if emitted alongside JSON
+  const text = (raw ?? '').replace(/<[|｜][\s\S]*$/g, '').trim();
   if (text.length === 0) return { reply: '(sin respuesta)' };
 
   // Strip ```json ... ``` fences if present.
@@ -139,38 +140,44 @@ function parseDecision(raw: string): AgentDecision {
   const fenceMatch = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
   if (fenceMatch) candidate = fenceMatch[1].trim();
 
-  // Try strict JSON parse.
-  try {
-    const parsed = JSON.parse(candidate);
-    if (parsed && typeof parsed === 'object') {
-      // Recognized shapes:
-      //   {tool, args}            → tool call
-      //   {reply}                 → final reply
-      //   {done: true, reply}     → final reply (explicit close)
-      //   {done: true}            → empty final reply
-      if (typeof parsed.tool === 'string') {
-        return {
-          tool: parsed.tool,
-          args:
-            parsed.args && typeof parsed.args === 'object' && !Array.isArray(parsed.args)
-              ? (parsed.args as Record<string, unknown>)
-              : {},
-        };
+  const tryParseObj = (str: string): AgentDecision | null => {
+    try {
+      const parsed = JSON.parse(str);
+      if (parsed && typeof parsed === 'object') {
+        if (typeof parsed.tool === 'string') {
+          return {
+            tool: parsed.tool,
+            args:
+              parsed.args && typeof parsed.args === 'object' && !Array.isArray(parsed.args)
+                ? (parsed.args as Record<string, unknown>)
+                : {},
+          };
+        }
+        if (typeof parsed.reply === 'string') {
+          return { reply: parsed.reply, done: Boolean(parsed.done) };
+        }
+        if (parsed.done === true) {
+          return { reply: '', done: true };
+        }
       }
-      if (typeof parsed.reply === 'string') {
-        return { reply: parsed.reply, done: Boolean(parsed.done) };
-      }
-      if (parsed.done === true) {
-        return { reply: '', done: true };
-      }
+    } catch {
+      /* ignore */
     }
-  } catch {
-    /* fall through to plain-text fallback */
+    return null;
+  };
+
+  const direct = tryParseObj(candidate);
+  if (direct) return direct;
+
+  // Fallback: extract first balanced JSON object if extra text surrounded it.
+  const firstBrace = candidate.indexOf('{');
+  const lastBrace = candidate.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    const extracted = tryParseObj(candidate.slice(firstBrace, lastBrace + 1));
+    if (extracted) return extracted;
   }
 
   // Fallback: treat the raw LLM output as a natural-language reply.
-  // This is the graceful degradation when the LLM ignores the JSON
-  // directive — we still give the user the answer.
   return { reply: text };
 }
 
